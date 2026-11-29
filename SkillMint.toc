@@ -1,0 +1,15 @@
+## Interface: 16001
+## Title: SkillMint
+## Notes: Gold per skill while a profession is still leveling
+## Author: SkillMint
+## Version: 0.1
+## SavedVariables: SkillMintDB
+## OptionalDeps: Auctionator
+## AllowLoadGameType: forever
+
+Core.lua
+Prices.lua
+Recipes.lua
+RecipeSources.lua
+Profit.lua
+Panel.lua
