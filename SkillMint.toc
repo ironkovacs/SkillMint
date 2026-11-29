@@ -2,7 +2,7 @@
 ## Title: SkillMint
 ## Notes: Gold per skill while a profession is still leveling
 ## Author: SkillMint
-## Version: 0.2
+## Version: 1.0-alpha
 ## SavedVariables: SkillMintDB
 ## OptionalDeps: Auctionator
 ## AllowLoadGameType: forever

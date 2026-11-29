@@ -412,16 +412,68 @@ local RECIPE_PREFIXES = {
 
 local recipeItemCache = {}
 
-local function InstantItemID(itemName)
+local KNOWN_PREFIXES = { "Pattern: ", "Plans: ", "Recipe: ", "Schematic: ", "Formula: ", "Manual: " }
+
+local function PatternPrefixes(profession)
+	local prefixes = RECIPE_PREFIXES[profession]
+	if prefixes then
+		return prefixes
+	end
+	return KNOWN_PREFIXES
+end
+
+local function NamesMatch(left, right)
+	return type(left) == "string" and type(right) == "string" and left:lower() == right:lower()
+end
+
+local function HasPatternPrefix(name)
+	if type(name) ~= "string" then
+		return false
+	end
+	local lower = name:lower()
+	for i = 1, #KNOWN_PREFIXES do
+		local prefix = KNOWN_PREFIXES[i]:lower()
+		if lower:sub(1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
+
+local function LookupExactItem(itemName)
+	if GetItemInfo then
+		local name, link = GetItemInfo(itemName)
+		if NamesMatch(name, itemName) then
+			local itemID = ItemIDFromLink(link)
+			if itemID then
+				return itemID
+			end
+		end
+	end
 	if C_Item and C_Item.GetItemInfoInstant then
-		local itemID = C_Item.GetItemInfoInstant(itemName)
-		if type(itemID) == "number" and itemID > 0 then
-			return itemID
+		local ok, itemID, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemName)
+		if ok and type(itemID) == "number" and itemID > 0 then
+			local resolved = ItemName(itemID)
+			if resolved and not NamesMatch(resolved, itemName) then
+				return false
+			end
+			local recipeClass = Enum and Enum.ItemClass and Enum.ItemClass.Recipe or 9
+			if NamesMatch(resolved, itemName) or classID == recipeClass then
+				return itemID
+			end
+			if not resolved then
+				return nil
+			end
 		end
 	end
 	if GetItemInfo then
-		return ItemIDFromLink(select(2, GetItemInfo(itemName)))
+		local name = GetItemInfo(itemName)
+		if name == nil or NamesMatch(name, itemName) then
+			return nil
+		end
+		return false
 	end
+	return nil
 end
 
 function Recipes.FindRecipeItemID(name, profession)
@@ -429,30 +481,119 @@ function Recipes.FindRecipeItemID(name, profession)
 		return nil
 	end
 	local key = (profession or "") .. "\0" .. name
-	if recipeItemCache[key] ~= nil then
-		if recipeItemCache[key] == false then
-			return nil
+	local cached = recipeItemCache[key]
+	if type(cached) == "number" then
+		return cached
+	end
+	if cached == false then
+		return nil
+	end
+	local queries
+	if HasPatternPrefix(name) then
+		queries = { name }
+	else
+		local prefixes = PatternPrefixes(profession)
+		queries = {}
+		for i = 1, #prefixes do
+			queries[i] = prefixes[i] .. name
 		end
-		return recipeItemCache[key]
 	end
-	local direct = InstantItemID(name)
-	if direct then
-		recipeItemCache[key] = direct
-		return direct
-	end
-	local prefixes = RECIPE_PREFIXES[profession]
-	if not prefixes then
-		prefixes = { "Pattern: ", "Plans: ", "Recipe: ", "Schematic: ", "Formula: ", "Manual: " }
-	end
-	for i = 1, #prefixes do
-		local itemID = InstantItemID(prefixes[i] .. name)
-		if itemID then
+	local pending = false
+	for i = 1, #queries do
+		local itemID = LookupExactItem(queries[i])
+		if type(itemID) == "number" then
 			recipeItemCache[key] = itemID
 			return itemID
 		end
+		if itemID == nil then
+			pending = true
+		end
 	end
-	recipeItemCache[key] = false
+	if not pending then
+		recipeItemCache[key] = false
+	end
 	return nil
+end
+
+function Recipes.RememberPatternItem(name, profession, itemID)
+	if not name or name == "" or type(itemID) ~= "number" or itemID <= 0 then
+		return
+	end
+	recipeItemCache[(profession or "") .. "\0" .. name] = itemID
+	if C_Item and C_Item.RequestLoadItemDataByID then
+		C_Item.RequestLoadItemDataByID(itemID)
+	end
+end
+
+function Recipes.PatternLabel(name, profession)
+	if not name or name == "" then
+		return "Pattern"
+	end
+	if HasPatternPrefix(name) then
+		return name
+	end
+	local prefixes = PatternPrefixes(profession)
+	return prefixes[1] .. name
+end
+
+local patternTip
+local patternSkillCache = {}
+
+function Recipes.GetPatternRequiredSkill(itemID)
+	if not itemID then
+		return nil
+	end
+	local cached = patternSkillCache[itemID]
+	if cached ~= nil then
+		if cached == false then
+			return nil
+		end
+		return cached
+	end
+	if not patternTip then
+		patternTip = CreateFrame("GameTooltip", "SkillMintPatternTip", nil, "GameTooltipTemplate")
+		patternTip:SetOwner(UIParent, "ANCHOR_NONE")
+	end
+	patternTip:ClearLines()
+	local ok = pcall(patternTip.SetItemByID, patternTip, itemID)
+	if not ok then
+		return nil
+	end
+	local found
+	local sawLine = false
+	for i = 1, patternTip:NumLines() do
+		local left = _G["SkillMintPatternTipTextLeft" .. i]
+		local text = left and left:GetText()
+		if type(text) == "string" and text ~= "" then
+			sawLine = true
+			local skill = text:match("[Rr]equires%s+.-%((%d+)%)")
+			if skill then
+				found = tonumber(skill)
+				break
+			end
+		end
+	end
+	if found then
+		patternSkillCache[itemID] = found
+		return found
+	end
+	if sawLine then
+		patternSkillCache[itemID] = false
+	elseif C_Item and C_Item.RequestLoadItemDataByID then
+		C_Item.RequestLoadItemDataByID(itemID)
+	end
+	return nil
+end
+
+local function AssignPatternItem(row, profession)
+	row.itemID = Recipes.FindRecipeItemID(row.name, profession)
+	row.patternName = Recipes.PatternLabel(row.name, profession)
+	if row.itemID then
+		local resolved = ItemName(row.itemID)
+		if resolved then
+			row.patternName = resolved
+		end
+	end
 end
 
 local function RecipeSkillNumbers(info)
@@ -539,7 +680,8 @@ function Recipes.GetSourceCatalog()
 				row.isGrey = known.isGrey and true or false
 				row.spell = row.spell or known.spell
 			end
-			row.itemID = row.itemID or ItemIDFromLink(row.hyperlink) or Recipes.FindRecipeItemID(row.name, profession)
+			row.itemID = nil
+			AssignPatternItem(row, profession)
 			rows[#rows + 1] = row
 			if row.spell then
 				seen[row.spell] = true
@@ -553,7 +695,8 @@ function Recipes.GetSourceCatalog()
 		local row = client[i]
 		local key = row.name and row.name:lower()
 		if not seen[row.spell] and not (key and seen[key]) then
-			row.itemID = row.itemID or ItemIDFromLink(row.hyperlink) or Recipes.FindRecipeItemID(row.name, profession)
+			row.itemID = nil
+			AssignPatternItem(row, profession)
 			rows[#rows + 1] = row
 		end
 	end
@@ -563,7 +706,161 @@ function Recipes.GetSourceCatalog()
 	return rows
 end
 
-function Recipes.GetSkillUpItemIDs()
+local TRAINER_RANKS = { 50, 125, 200, 275, 350 }
+local trainerTip
+local trainerSkillCache = {}
+
+local function PatternNameSet(profession)
+	local set = {}
+	local sources = SkillMint.RecipeSources
+	local data = sources and sources.ForProfession and sources.ForProfession(profession) or {}
+	for i = 1, #data do
+		local name = data[i].name
+		if type(name) == "string" and name ~= "" then
+			set[name:lower()] = true
+		end
+	end
+	return set
+end
+
+local function SpellRequiredSkill(spellID, hyperlink)
+	local key = spellID or hyperlink
+	if not key then
+		return nil
+	end
+	local cached = trainerSkillCache[key]
+	if cached ~= nil then
+		if cached == false then
+			return nil
+		end
+		return cached
+	end
+	if not trainerTip then
+		trainerTip = CreateFrame("GameTooltip", "SkillMintTrainerTip", nil, "GameTooltipTemplate")
+		trainerTip:SetOwner(UIParent, "ANCHOR_NONE")
+	end
+	trainerTip:ClearLines()
+	local shown = false
+	if spellID and trainerTip.SetSpellByID then
+		shown = pcall(trainerTip.SetSpellByID, trainerTip, spellID)
+	end
+	if not shown and type(hyperlink) == "string" and trainerTip.SetHyperlink then
+		shown = pcall(trainerTip.SetHyperlink, trainerTip, hyperlink)
+	end
+	local found
+	local sawLine = false
+	if shown then
+		for i = 1, trainerTip:NumLines() do
+			local left = _G["SkillMintTrainerTipTextLeft" .. i]
+			local text = left and left:GetText()
+			if type(text) == "string" and text ~= "" then
+				sawLine = true
+				local skill = text:match("[Rr]equires%s+.-%((%d+)%)")
+				if skill then
+					found = tonumber(skill)
+					break
+				end
+			end
+		end
+	end
+	if found then
+		trainerSkillCache[key] = found
+		return found
+	end
+	if sawLine then
+		trainerSkillCache[key] = false
+	end
+	return nil
+end
+
+function Recipes.GetNextTrainerGoal()
+	local skill, maxSkill = Recipes.GetSkillLevel()
+	if not skill then
+		return nil
+	end
+	local nextAt
+	local nextNames = {}
+	local ready = false
+	if Recipes.IsReady() and C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo then
+		local patterns = PatternNameSet(Recipes.GetProfessionName())
+		local ids = C_TradeSkillUI.GetAllRecipeIDs()
+		local seen = {}
+		if type(ids) == "table" then
+			for _, recipeID in ipairs(ids) do
+				if recipeID and not seen[recipeID] then
+					seen[recipeID] = true
+					local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
+					if type(info) == "table" and info.learned == false and not info.isDummyRecipe and not info.isGatheringRecipe and not info.isRecraft then
+						local name = info.name
+						local isPattern = type(name) == "string" and patterns[name:lower()]
+						if not isPattern then
+							local required = RecipeSkillNumbers(info)
+							if not required then
+								required = SpellRequiredSkill(recipeID, info.hyperlink)
+							end
+							if type(required) == "number" and required > skill then
+								if not nextAt or required < nextAt then
+									nextAt = required
+									nextNames = {}
+								end
+								if required == nextAt and type(name) == "string" then
+									nextNames[#nextNames + 1] = name
+								end
+							elseif type(required) == "number" and required <= skill and not info.disabled then
+								ready = true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	if nextAt then
+		return {
+			skill = skill,
+			maxSkill = maxSkill,
+			threshold = nextAt,
+			points = nextAt - skill,
+			names = nextNames,
+			ready = ready,
+		}
+	end
+	for i = 1, #TRAINER_RANKS do
+		local rank = TRAINER_RANKS[i]
+		if rank > skill then
+			return {
+				skill = skill,
+				maxSkill = maxSkill,
+				threshold = rank,
+				points = rank - skill,
+				names = {},
+				ready = ready,
+				fromRanks = true,
+			}
+		end
+	end
+	if ready then
+		return {
+			skill = skill,
+			maxSkill = maxSkill,
+			ready = true,
+			points = 0,
+		}
+	end
+	return {
+		skill = skill,
+		maxSkill = maxSkill,
+		points = 10,
+		fallback = true,
+	}
+end
+
+function Recipes.GetPriceItems(mode, skillOnly)
+	if mode == "skillup" then
+		mode = "materials"
+		skillOnly = true
+	end
+	local products = mode == "both"
 	local seen = {}
 	local ids = {}
 	local function add(itemID)
@@ -575,14 +872,19 @@ function Recipes.GetSkillUpItemIDs()
 	local learned = Recipes.GetLearned()
 	for i = 1, #learned do
 		local recipe = learned[i]
-		if recipe.chance and recipe.chance > 0 and not recipe.isGrey then
+		local canSkill = recipe.chance and recipe.chance > 0 and not recipe.isGrey
+		if not skillOnly or canSkill then
 			for r = 1, #(recipe.reagents or {}) do
 				add(recipe.reagents[r].itemID)
 			end
-			if not recipe.isEnchant then
+			if products and not recipe.isEnchant then
 				add(recipe.outputItemID)
 			end
 		end
 	end
 	return ids
+end
+
+function Recipes.GetSkillUpItemIDs()
+	return Recipes.GetPriceItems("skillup")
 end

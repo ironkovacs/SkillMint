@@ -34,8 +34,16 @@ function SkillMint.GetDB()
 	if type(SkillMintDB.history) ~= "table" then
 		SkillMintDB.history = {}
 	end
+	if type(SkillMintDB.manualAuction) ~= "table" then
+		SkillMintDB.manualAuction = {}
+	end
+	if type(SkillMintDB.manualVendor) ~= "table" then
+		SkillMintDB.manualVendor = {}
+	end
 	return SkillMintDB
 end
+
+_G.SkillMint = SkillMint
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")

@@ -20,6 +20,8 @@ function Profit.Evaluate(recipe)
 	local result = {
 		cost = 0,
 		sale = nil,
+		ahSale = nil,
+		vendorSale = nil,
 		noSale = false,
 		profit = nil,
 		goldPerSkill = nil,
@@ -74,18 +76,24 @@ function Profit.Evaluate(recipe)
 			prices.Consider(itemID)
 			local auction = prices.GetAuctionUnitPrice(itemID)
 			local vendorSell = prices.GetVendorSellPrice(itemID)
+			local count = recipe.outputCount or 1
+			if count <= 0 then
+				count = 1
+			end
 			local unit
 			if auction and auction > 0 then
 				unit = auction * (SkillMint.AH_CUT or 0.95)
+				result.ahSale = unit * count
 			end
-			if vendorSell and (unit == nil or vendorSell > unit) then
+			if vendorSell and vendorSell > 0 then
+				result.vendorSale = vendorSell * count
+				if unit == nil or vendorSell > unit then
+					unit = vendorSell
+				end
+			elseif vendorSell and unit == nil then
 				unit = vendorSell
 			end
 			if unit ~= nil then
-				local count = recipe.outputCount or 1
-				if count <= 0 then
-					count = 1
-				end
 				result.sale = unit * count
 			elseif vendorSell == nil and not auction then
 				result.priceUnknown = true

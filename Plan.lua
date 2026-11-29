@@ -4,6 +4,7 @@ local Plan = {}
 SkillMint.Plan = Plan
 
 local POINTS = 10
+local ROUTE_CAP = 20
 
 local function PerCraft(recipe)
 	local ups = recipe.numSkillUps or 1
@@ -17,11 +18,11 @@ local function PerCraft(recipe)
 	return ups * chance
 end
 
-local function Remaining(recipe, skill)
+local function Remaining(recipe, skill, budget)
 	if recipe.maxTrivialLevel and skill and recipe.maxTrivialLevel > skill then
 		return recipe.maxTrivialLevel - skill
 	end
-	return POINTS
+	return budget
 end
 
 local function Pick(pool, used, key, wantLow)
@@ -85,14 +86,16 @@ local function Materials(steps)
 	return list
 end
 
-local function Route(pool, skill, key, wantLow)
+local function Route(pool, skill, key, wantLow, budget)
 	local used = {}
-	local left = POINTS
+	local left = budget
 	local steps = {}
 	local cost = 0
-	local sale = 0
+	local ahSale = 0
+	local vendorSale = 0
 	local guard = 0
-	while left > 0 and guard < 30 do
+	local guardMax = math.max(budget, 30)
+	while left > 0 and guard < guardMax do
 		guard = guard + 1
 		local recipe = Pick(pool, used, key, wantLow)
 		if not recipe then
@@ -100,14 +103,18 @@ local function Route(pool, skill, key, wantLow)
 		end
 		used[recipe.recipeID] = true
 		local per = PerCraft(recipe)
-		local room = Remaining(recipe, skill)
+		local room = Remaining(recipe, skill, budget)
 		if per > 0 and room > 0 and recipe.cost then
 			local points = math.min(left, room)
 			local crafts = math.ceil(points / per)
 			local stepCost = recipe.cost * crafts
-			local stepSale = (recipe.sale or 0) * crafts
-			if recipe.noSale then
-				stepSale = 0
+			local stepAh
+			local stepVendor
+			if not recipe.noSale and recipe.ahSale then
+				stepAh = recipe.ahSale * crafts
+			end
+			if not recipe.noSale and recipe.vendorSale then
+				stepVendor = recipe.vendorSale * crafts
 			end
 			steps[#steps + 1] = {
 				recipe = recipe,
@@ -115,26 +122,38 @@ local function Route(pool, skill, key, wantLow)
 				points = points,
 				crafts = crafts,
 				cost = stepCost,
-				sale = stepSale,
-				profit = stepSale - stepCost,
+				ahSale = stepAh,
+				vendorSale = stepVendor,
 			}
 			cost = cost + stepCost
-			sale = sale + stepSale
+			ahSale = ahSale + (stepAh or 0)
+			vendorSale = vendorSale + (stepVendor or 0)
 			left = left - points
 		end
 	end
 	return {
 		steps = steps,
 		materials = Materials(steps),
-		points = POINTS - left,
+		points = budget - left,
 		cost = cost,
-		sale = sale,
-		profit = sale - cost,
+		ahSale = ahSale,
+		vendorSale = vendorSale,
+		ahProfit = ahSale - cost,
+		vendorProfit = vendorSale - cost,
 	}
 end
 
 function Plan.Build(recipes)
 	local skill = SkillMint.Recipes and SkillMint.Recipes.GetSkillLevel and SkillMint.Recipes.GetSkillLevel()
+	local goal = SkillMint.Recipes and SkillMint.Recipes.GetNextTrainerGoal and SkillMint.Recipes.GetNextTrainerGoal()
+	local points = goal and goal.points or POINTS
+	if type(points) ~= "number" or points < 1 then
+		points = goal and goal.ready and 0 or POINTS
+	end
+	local routePoints = points
+	if routePoints > ROUTE_CAP then
+		routePoints = ROUTE_CAP
+	end
 	local pool = {}
 	local skipped = 0
 	for i = 1, #(recipes or {}) do
@@ -143,17 +162,37 @@ function Plan.Build(recipes)
 		if recipe.chance and recipe.chance > 0 and not recipe.isGrey and per > 0 then
 			if recipe.cost then
 				recipe.costPerSkill = recipe.cost / per
+				if recipe.ahSale then
+					recipe.ahGoldPerSkill = (recipe.ahSale - recipe.cost) / per
+				end
+				if recipe.vendorSale then
+					recipe.vendorGoldPerSkill = (recipe.vendorSale - recipe.cost) / per
+				end
 				pool[#pool + 1] = recipe
 			else
 				skipped = skipped + 1
 			end
 		end
 	end
+	local cheap, sell, vendor
+	if routePoints > 0 then
+		cheap = Route(pool, skill, "costPerSkill", true, routePoints)
+		sell = Route(pool, skill, "ahGoldPerSkill", false, routePoints)
+		vendor = Route(pool, skill, "vendorGoldPerSkill", false, routePoints)
+	end
 	return {
 		skill = skill,
-		target = skill and (skill + POINTS) or nil,
+		threshold = goal and goal.threshold,
+		points = points,
+		routePoints = routePoints,
+		ready = goal and goal.ready or false,
+		fallback = goal and goal.fallback or false,
+		fromRanks = goal and goal.fromRanks or false,
+		names = goal and goal.names or {},
+		target = skill and goal and goal.threshold or (skill and (skill + points)),
 		skipped = skipped,
-		cheap = Route(pool, skill, "costPerSkill", true),
-		sell = Route(pool, skill, "goldPerSkill", false),
+		cheap = cheap,
+		sell = sell,
+		vendor = vendor,
 	}
 end
