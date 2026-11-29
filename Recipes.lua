@@ -27,30 +27,58 @@ local DIFFICULTY = {
 	[TRIVIAL] = { chance = 0, approx = false, grey = true, label = "grey", color = "ff9d9d9d" },
 }
 
+local function SkillPair(info)
+	if type(info) ~= "table" then
+		return nil, nil
+	end
+	local level = info.skillLevel or info.skillRank or info.rank
+	local maxLevel = info.maxSkillLevel or info.maxSkillRank or info.maxRank
+	if type(level) ~= "number" or level <= 0 then
+		level = nil
+	end
+	if type(maxLevel) ~= "number" or maxLevel <= 0 then
+		maxLevel = nil
+	end
+	return level, maxLevel
+end
+
 function Recipes.GetSkillLevel()
-	if not C_TradeSkillUI or not C_TradeSkillUI.GetChildProfessionInfo then
-		return nil
+	local level
+	local maxLevel
+	if C_TradeSkillUI then
+		level, maxLevel = SkillPair(C_TradeSkillUI.GetChildProfessionInfo and C_TradeSkillUI.GetChildProfessionInfo())
+		if not level then
+			level, maxLevel = SkillPair(C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo())
+		end
 	end
-	local child = C_TradeSkillUI.GetChildProfessionInfo()
-	if type(child) == "table" then
-		return child.skillLevel
+	if not level and GetTradeSkillLine then
+		local _, rank, maxRank = GetTradeSkillLine()
+		if type(rank) == "number" and rank > 0 then
+			level = rank
+			maxLevel = maxRank
+		end
 	end
-	return nil
+	return level, maxLevel
 end
 
 function Recipes.GetProfessionName()
-	if not C_TradeSkillUI then
-		return nil
+	local name
+	if C_TradeSkillUI then
+		local child = C_TradeSkillUI.GetChildProfessionInfo and C_TradeSkillUI.GetChildProfessionInfo()
+		local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+		if type(child) == "table" and child.professionName and child.professionName ~= "" then
+			name = child.professionName
+		elseif type(base) == "table" and base.professionName and base.professionName ~= "" then
+			name = base.professionName
+		end
 	end
-	local child = C_TradeSkillUI.GetChildProfessionInfo and C_TradeSkillUI.GetChildProfessionInfo()
-	local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
-	if type(child) == "table" and child.professionName and child.professionName ~= "" then
-		return child.professionName
+	if (not name or name == "") and GetTradeSkillLine then
+		local tradeName = GetTradeSkillLine()
+		if type(tradeName) == "string" and tradeName ~= "" and tradeName ~= "UNKNOWN" then
+			name = tradeName
+		end
 	end
-	if type(base) == "table" and base.professionName and base.professionName ~= "" then
-		return base.professionName
-	end
-	return nil
+	return name
 end
 
 function Recipes.GetSkillUpChance(info)
@@ -159,13 +187,13 @@ function Recipes.GetProfessionLabel()
 	if not Recipes.IsReady() then
 		return nil
 	end
-	local child = C_TradeSkillUI.GetChildProfessionInfo and C_TradeSkillUI.GetChildProfessionInfo()
-	local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
-	local name = (type(child) == "table" and child.professionName) or (type(base) == "table" and base.professionName) or "Profession"
-	local level = type(child) == "table" and child.skillLevel
-	local maxLevel = type(child) == "table" and child.maxSkillLevel
+	local name = Recipes.GetProfessionName() or "Profession"
+	local level, maxLevel = Recipes.GetSkillLevel()
 	if level and maxLevel then
 		return string.format("%s %d/%d", name, level, maxLevel)
+	end
+	if level then
+		return string.format("%s %d", name, level)
 	end
 	return name
 end
@@ -371,6 +399,81 @@ local function KnownSets()
 	return spells, names
 end
 
+local RECIPE_PREFIXES = {
+	Tailoring = { "Pattern: " },
+	Leatherworking = { "Pattern: " },
+	Blacksmithing = { "Plans: " },
+	Alchemy = { "Recipe: " },
+	Cooking = { "Recipe: " },
+	Enchanting = { "Formula: " },
+	Engineering = { "Schematic: " },
+	["First Aid"] = { "Manual: ", "Formula: " },
+}
+
+local recipeItemCache = {}
+
+local function InstantItemID(itemName)
+	if C_Item and C_Item.GetItemInfoInstant then
+		local itemID = C_Item.GetItemInfoInstant(itemName)
+		if type(itemID) == "number" and itemID > 0 then
+			return itemID
+		end
+	end
+	if GetItemInfo then
+		return ItemIDFromLink(select(2, GetItemInfo(itemName)))
+	end
+end
+
+function Recipes.FindRecipeItemID(name, profession)
+	if not name or name == "" then
+		return nil
+	end
+	local key = (profession or "") .. "\0" .. name
+	if recipeItemCache[key] ~= nil then
+		if recipeItemCache[key] == false then
+			return nil
+		end
+		return recipeItemCache[key]
+	end
+	local direct = InstantItemID(name)
+	if direct then
+		recipeItemCache[key] = direct
+		return direct
+	end
+	local prefixes = RECIPE_PREFIXES[profession]
+	if not prefixes then
+		prefixes = { "Pattern: ", "Plans: ", "Recipe: ", "Schematic: ", "Formula: ", "Manual: " }
+	end
+	for i = 1, #prefixes do
+		local itemID = InstantItemID(prefixes[i] .. name)
+		if itemID then
+			recipeItemCache[key] = itemID
+			return itemID
+		end
+	end
+	recipeItemCache[key] = false
+	return nil
+end
+
+local function RecipeSkillNumbers(info)
+	local required
+	if type(info) == "table" then
+		local keys = { "requiredSkillLevel", "minSkillLevel", "learnedSkillLevel" }
+		for i = 1, #keys do
+			local value = info[keys[i]]
+			if type(value) == "number" and value > 0 and value < 500 then
+				required = value
+				break
+			end
+		end
+		local greyAt = info.maxTrivialLevel
+		if type(greyAt) == "number" and greyAt > 0 then
+			return required, greyAt
+		end
+	end
+	return required, required
+end
+
 local function ClientUnlearned()
 	local list = {}
 	if not Recipes.IsReady() or not C_TradeSkillUI.GetAllRecipeIDs or not C_TradeSkillUI.GetRecipeInfo then
@@ -386,11 +489,18 @@ local function ClientUnlearned()
 			seen[recipeID] = true
 			local info = C_TradeSkillUI.GetRecipeInfo(recipeID)
 			if type(info) == "table" and info.learned == false and not info.isDummyRecipe and not info.isGatheringRecipe and not info.isRecraft then
+				local required, skillSort = RecipeSkillNumbers(info)
+				local _, _, isGrey = Recipes.GetSkillUpChance(info)
 				list[#list + 1] = {
 					spell = recipeID,
 					name = info.name or ("Recipe " .. recipeID),
 					icon = info.icon,
 					source = "unknown",
+					hyperlink = info.hyperlink,
+					skillRequired = required,
+					skillSort = skillSort,
+					relativeDifficulty = info.relativeDifficulty,
+					isGrey = isGrey and true or false,
 				}
 			end
 		end
@@ -405,6 +515,14 @@ function Recipes.GetSourceCatalog()
 	local seen = {}
 	local sources = SkillMint.RecipeSources
 	local data = sources and sources.ForProfession and sources.ForProfession(profession) or {}
+	local client = ClientUnlearned()
+	local clientByName = {}
+	for i = 1, #client do
+		local key = client[i].name and client[i].name:lower()
+		if key then
+			clientByName[key] = client[i]
+		end
+	end
 	local playerFaction = UnitFactionGroup and UnitFactionGroup("player")
 	for i = 1, #data do
 		local row = data[i]
@@ -413,6 +531,15 @@ function Recipes.GetSourceCatalog()
 		end
 		local learned = row and ((row.spell and spells[row.spell]) or (row.name and names[row.name:lower()]))
 		if row and not learned then
+			local known = row.name and clientByName[row.name:lower()]
+			if known then
+				row.skillRequired = row.skillRequired or known.skillRequired
+				row.skillSort = row.skillSort or known.skillSort
+				row.relativeDifficulty = row.relativeDifficulty or known.relativeDifficulty
+				row.isGrey = known.isGrey and true or false
+				row.spell = row.spell or known.spell
+			end
+			row.itemID = row.itemID or ItemIDFromLink(row.hyperlink) or Recipes.FindRecipeItemID(row.name, profession)
 			rows[#rows + 1] = row
 			if row.spell then
 				seen[row.spell] = true
@@ -422,11 +549,11 @@ function Recipes.GetSourceCatalog()
 			end
 		end
 	end
-	local client = ClientUnlearned()
 	for i = 1, #client do
 		local row = client[i]
 		local key = row.name and row.name:lower()
 		if not seen[row.spell] and not (key and seen[key]) then
+			row.itemID = row.itemID or ItemIDFromLink(row.hyperlink) or Recipes.FindRecipeItemID(row.name, profession)
 			rows[#rows + 1] = row
 		end
 	end

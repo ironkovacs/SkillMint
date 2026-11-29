@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2
+
+- Recipes shows the vendor list price and the auction price of a pattern. Scan recipes fills the auction column.
+- The recipe list can be limited to your current skill and to a skill range, and sorted by skill or price.
+- The Plan tab lays out the next 10 skill points two ways: cheapest reagents to buy, and best expected sale from auction prices.
+- Each plan lists the crafts, the expected number of attempts, and the materials still missing from your bags.
+
 ## v0.1
 
 - Ranks learned recipes by gold per skill while a profession is still leveling.

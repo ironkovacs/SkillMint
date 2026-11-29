@@ -2,7 +2,7 @@
 ## Title: SkillMint
 ## Notes: Gold per skill while a profession is still leveling
 ## Author: SkillMint
-## Version: 0.1
+## Version: 0.2
 ## SavedVariables: SkillMintDB
 ## OptionalDeps: Auctionator
 ## AllowLoadGameType: forever
@@ -12,4 +12,5 @@ Prices.lua
 Recipes.lua
 RecipeSources.lua
 Profit.lua
+Plan.lua
 Panel.lua

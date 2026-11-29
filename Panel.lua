@@ -43,17 +43,32 @@ local searchBox
 local searchGo
 local closeButton
 local greyLabel
-local recipeSortKey = "name"
+local recipeSortKey = "skillSort"
 local recipeSortAsc = true
 local priceSortKey = "latest"
 local priceSortAsc = false
+local recipeMySkill = true
+local recipeFromBox
+local recipeToBox
+local recipeSkillCheck
+local recipeSkillLabel
 
 local RECIPE_COLUMNS = {
-	{ key = "name", label = "Recipe", width = 160 },
-	{ key = "source", label = "Source", width = 72 },
-	{ key = "location", label = "Location", width = 168 },
-	{ key = "price", label = "Price", width = 84 },
+	{ key = "name", label = "Recipe", width = 150 },
+	{ key = "skillSort", label = "Skill", width = 52 },
+	{ key = "sourceLabel", label = "Source", width = 68 },
+	{ key = "vendorPrice", label = "Vendor", width = 84 },
+	{ key = "ahPrice", label = "AH", width = 84 },
 	{ key = "lock", label = "Lock", width = 110 },
+}
+
+local PLAN_COLUMNS = {
+	{ key = "name", label = "Recipe", width = 180 },
+	{ key = "points", label = "Points", width = 58 },
+	{ key = "crafts", label = "Crafts", width = 58 },
+	{ key = "cost", label = "Cost", width = 90 },
+	{ key = "sale", label = "Sale", width = 90 },
+	{ key = "profit", label = "Profit", width = 90 },
 }
 
 local PRICE_COLUMNS = {
@@ -210,6 +225,23 @@ local function ShowTooltip(owner, recipe)
 		return
 	end
 	GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+	if recipe.kind == "section" then
+		GameTooltip:Hide()
+		return
+	end
+	if recipe.kind == "step" and recipe.recipe then
+		ShowTooltip(owner, recipe.recipe)
+		return
+	end
+	if recipe.kind == "mat" then
+		GameTooltip:SetText(recipe.name or "Material", 1, 1, 1)
+		GameTooltip:AddLine(string.format("Need %s, have %s, buy %s", recipe.pointsText or "0", recipe.craftsText or "0", recipe.costText or "0"), 1, 0.82, 0)
+		if recipe.unit then
+			GameTooltip:AddLine("Each: " .. FormatMoney(recipe.unit), 1, 1, 1)
+		end
+		GameTooltip:Show()
+		return
+	end
 	if recipe.kind == "source" then
 		GameTooltip:SetText(recipe.name or "Recipe", 1, 1, 1)
 		GameTooltip:AddLine("Source: " .. (recipe.sourceLabel or "Unknown"), 1, 0.82, 0)
@@ -222,10 +254,21 @@ local function ShowTooltip(owner, recipe)
 		if recipe.faction then
 			GameTooltip:AddLine(recipe.faction .. " only", 1, 0.8, 0.4)
 		end
-		if recipe.price then
-			GameTooltip:AddLine("Vendor price: " .. FormatMoney(recipe.price), 1, 1, 1)
+		if recipe.skillRequired then
+			GameTooltip:AddLine("Requires skill " .. recipe.skillRequired, 1, 0.82, 0)
+		elseif recipe.skillSort then
+			GameTooltip:AddLine("Grey at skill " .. recipe.skillSort, 0.8, 0.8, 0.8)
+		end
+		if recipe.vendorPrice then
+			GameTooltip:AddLine("Vendor: " .. FormatMoney(recipe.vendorPrice), 1, 1, 1)
 		elseif recipe.source == "vendor" then
 			GameTooltip:AddLine("Vendor price was not recorded.", 0.7, 0.7, 0.7)
+		end
+		if recipe.ahPrice then
+			GameTooltip:AddLine("Auction: " .. FormatMoney(recipe.ahPrice), 1, 1, 1)
+		end
+		if recipe.location then
+			GameTooltip:AddLine(recipe.location, 0.8, 0.8, 0.8, true)
 		end
 		GameTooltip:Show()
 		return
@@ -351,17 +394,34 @@ local function Paint()
 		if index <= shown and recipe then
 			row.recipe = recipe
 			row:Show()
-			if recipe.kind == "source" or recipe.kind == "price" then
+			if recipe.kind == "source" or recipe.kind == "price" or recipe.kind == "section" or recipe.kind == "step" or recipe.kind == "mat" then
 				row.icon:Hide()
-				local columns = recipe.kind == "source" and RECIPE_COLUMNS or PRICE_COLUMNS
+				local columns = PRICE_COLUMNS
+				if recipe.kind == "source" then
+					columns = RECIPE_COLUMNS
+				elseif recipe.kind ~= "price" then
+					columns = PLAN_COLUMNS
+				end
 				local values
 				if recipe.kind == "source" then
 					values = {
 						recipe.name or "",
+						recipe.skillSort and tostring(recipe.skillSort) or "|cff808080—|r",
 						recipe.sourceLabel or "Unknown",
-						recipe.location or "|cff808080—|r",
-						recipe.price and FormatMoney(recipe.price) or "|cff808080—|r",
+						recipe.vendorPrice and FormatMoney(recipe.vendorPrice) or "|cff808080—|r",
+						recipe.ahPrice and FormatMoney(recipe.ahPrice) or "|cff808080—|r",
 						recipe.lock or "|cff808080—|r",
+					}
+				elseif recipe.kind == "section" then
+					values = { recipe.name or "", "", "", "", "", "" }
+				elseif recipe.kind == "step" or recipe.kind == "mat" then
+					values = {
+						recipe.name or "",
+						recipe.pointsText or "|cff808080—|r",
+						recipe.craftsText or "|cff808080—|r",
+						recipe.costText or "|cff808080—|r",
+						recipe.saleText or "|cff808080—|r",
+						recipe.profitText or "|cff808080—|r",
 					}
 				else
 					values = {
@@ -476,6 +536,8 @@ end
 local function ApplyTabChrome()
 	local crafts = activeTab == "crafts"
 	local prices = activeTab == "prices"
+	local recipes = activeTab == "recipes"
+	local plan = activeTab == "plan"
 	local function ShowIf(widget, on)
 		if not widget then
 			return
@@ -490,9 +552,22 @@ local function ApplyTabChrome()
 	ShowIf(greyLabel, crafts)
 	ShowIf(nextText, crafts)
 	ShowIf(searchButton, crafts)
-	ShowIf(scanButton, crafts or prices)
+	ShowIf(scanButton, crafts or prices or recipes)
 	ShowIf(searchBox, prices)
 	ShowIf(searchGo, prices)
+	ShowIf(recipeSkillCheck, recipes)
+	ShowIf(recipeSkillLabel, recipes)
+	ShowIf(recipeFromBox, recipes)
+	ShowIf(recipeToBox, recipes)
+	ShowIf(panel and panel.recipeFromLabel, recipes)
+	ShowIf(panel and panel.recipeToLabel, recipes)
+	if scanButton then
+		if recipes then
+			scanButton:SetText("Scan recipes")
+		else
+			scanButton:SetText("Scan materials")
+		end
+	end
 	for _, button in pairs(headerButtons) do
 		ShowIf(button, crafts)
 	end
@@ -501,6 +576,8 @@ local function ApplyTabChrome()
 		columns = RECIPE_COLUMNS
 	elseif activeTab == "prices" then
 		columns = PRICE_COLUMNS
+	elseif plan then
+		columns = PLAN_COLUMNS
 	end
 	local labels = panel and panel.altLabels or {}
 	for i = 1, #labels do
@@ -511,8 +588,20 @@ local function ApplyTabChrome()
 			label:ClearAllPoints()
 			label:SetPoint("LEFT", label:GetParent(), "LEFT", ColumnX(i, columns), 0)
 			label:SetWidth(column.width - 4)
-			label:SetJustifyH(i == 1 and "LEFT" or "RIGHT")
-			label:SetText(column.label)
+			label.sortKey = column.key
+			local text = column.label
+			local activeKey = activeTab == "recipes" and recipeSortKey or activeTab == "prices" and priceSortKey
+			local activeAsc = activeTab == "recipes" and recipeSortAsc or priceSortAsc
+			if activeKey and column.key == activeKey then
+				text = text .. (activeAsc and " |TInterface\\ChatFrame\\UI-ChatIcon-ScrollUp-Up:10:10:0:0|t" or " |TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:10:10:0:0|t")
+			end
+			label:SetText(text)
+			local font = label.GetFontString and label:GetFontString()
+			if font then
+				font:SetJustifyH(i == 1 and "LEFT" or "RIGHT")
+			elseif label.SetJustifyH then
+				label:SetJustifyH(i == 1 and "LEFT" or "RIGHT")
+			end
 		else
 			label:Hide()
 		end
@@ -579,39 +668,142 @@ local function RefreshNow()
 		return
 	end
 	ApplyTabChrome()
-	if activeTab == "recipes" or activeTab == "prices" then
+	if activeTab == "recipes" or activeTab == "prices" or activeTab == "plan" then
 		visible = {}
-		if activeTab == "recipes" then
-			local catalog = SkillMint.Recipes and SkillMint.Recipes.GetSourceCatalog and SkillMint.Recipes.GetSourceCatalog() or {}
-			for i = 1, #catalog do
-				local row = catalog[i]
-				local lockParts = {}
-				if row.faction and row.faction ~= "" then
-					lockParts[#lockParts + 1] = row.faction
+		if activeTab == "plan" then
+			local learned = {}
+			if SkillMint.Recipes and SkillMint.Recipes.IsReady and SkillMint.Recipes.IsReady() then
+				learned = SkillMint.Recipes.GetLearned()
+			end
+			local priced = {}
+			for i = 1, #learned do
+				priced[#priced + 1] = Decorate(learned[i])
+			end
+			local built = SkillMint.Plan and SkillMint.Plan.Build and SkillMint.Plan.Build(priced)
+			local function AddRoute(title, route)
+				visible[#visible + 1] = {
+					kind = "section",
+					name = "|cffffd100" .. title .. "|r",
+					recipeID = title,
+				}
+				local steps = route and route.steps or {}
+				if #steps == 0 then
+					visible[#visible + 1] = {
+						kind = "section",
+						name = "No priced skill-up for this stretch.",
+						recipeID = title .. "-empty",
+					}
 				end
-				if row.reputation and row.reputation ~= "" then
-					lockParts[#lockParts + 1] = row.reputation
-				end
-				local location = row.place
-				if row.place and row.npc then
-					location = row.place .. " (" .. row.npc .. ")"
-				elseif row.npc then
-					location = row.npc
+				for s = 1, #steps do
+					local step = steps[s]
+					visible[#visible + 1] = {
+						kind = "step",
+						recipeID = title .. (step.recipe and step.recipe.recipeID or s),
+						name = step.name,
+						recipe = step.recipe,
+						pointsText = tostring(step.points),
+						craftsText = tostring(step.crafts),
+						costText = FormatMoney(step.cost),
+						saleText = FormatMoney(step.sale),
+						profitText = FormatMoney(step.profit),
+					}
 				end
 				visible[#visible + 1] = {
-					kind = "source",
-					recipeID = row.spell or row.name or i,
-					name = row.name,
-					source = row.source,
-					sourceLabel = SourceLabel(row.source),
-					location = location,
-					price = row.price,
-					lock = #lockParts > 0 and table.concat(lockParts, ", ") or nil,
-					place = row.place,
-					npc = row.npc,
-					faction = row.faction,
-					reputation = row.reputation,
+					kind = "section",
+					name = "|cffffd100Materials|r  need, have, buy, each, total",
+					recipeID = title .. "-mats",
 				}
+				local materials = route and route.materials or {}
+				if #materials == 0 then
+					visible[#visible + 1] = {
+						kind = "section",
+						name = "No materials.",
+						recipeID = title .. "-no-mats",
+					}
+				end
+				for m = 1, #materials do
+					local mat = materials[m]
+					visible[#visible + 1] = {
+						kind = "mat",
+						recipeID = title .. "-item-" .. (mat.itemID or m),
+						name = mat.name or ("item " .. (mat.itemID or m)),
+						itemID = mat.itemID,
+						unit = mat.unit,
+						pointsText = tostring(mat.need),
+						craftsText = tostring(mat.have),
+						costText = tostring(mat.short),
+						saleText = mat.unit and FormatMoney(mat.unit) or "|cff808080—|r",
+						profitText = mat.total and FormatMoney(mat.total) or "|cff808080—|r",
+					}
+				end
+			end
+			if built then
+				local cheap = built.cheap
+				local sell = built.sell
+				AddRoute(string.format("Cheapest to buy  ·  %d points  ·  %s", cheap.points or 0, FormatMoney(cheap.cost or 0)), cheap)
+				AddRoute(string.format("Best to sell  ·  %d points  ·  %s", sell.points or 0, FormatMoney(sell.profit or 0)), sell)
+			end
+		elseif activeTab == "recipes" then
+			local catalog = SkillMint.Recipes and SkillMint.Recipes.GetSourceCatalog and SkillMint.Recipes.GetSourceCatalog() or {}
+			local currentSkill = SkillMint.Recipes and SkillMint.Recipes.GetSkillLevel and SkillMint.Recipes.GetSkillLevel()
+			local fromSkill = recipeFromBox and tonumber(recipeFromBox:GetText() or "")
+			local toSkill = recipeToBox and tonumber(recipeToBox:GetText() or "")
+			for i = 1, #catalog do
+				local row = catalog[i]
+				local skill = row.skillSort
+				if recipeMySkill and row.skillRequired and currentSkill and row.skillRequired > currentSkill then
+					row = nil
+				end
+				if row and recipeMySkill and row.isGrey then
+					row = nil
+				end
+				if row and fromSkill and (not skill or skill < fromSkill) then
+					row = nil
+				end
+				if row and toSkill and (not skill or skill > toSkill) then
+					row = nil
+				end
+				if row then
+					local lockParts = {}
+					if row.faction and row.faction ~= "" then
+						lockParts[#lockParts + 1] = row.faction
+					end
+					if row.reputation and row.reputation ~= "" then
+						lockParts[#lockParts + 1] = row.reputation
+					end
+					local location = row.place
+					if row.place and row.npc then
+						location = row.place .. " (" .. row.npc .. ")"
+					elseif row.npc then
+						location = row.npc
+					end
+					local vendorPrice = row.price
+					if not vendorPrice and row.source == "vendor" and row.itemID and SkillMint.Prices and SkillMint.Prices.GetVendorBuyPrice then
+						vendorPrice = SkillMint.Prices.GetVendorBuyPrice(row.itemID)
+					end
+					local ahPrice
+					if row.itemID and SkillMint.Prices and SkillMint.Prices.GetAuctionUnitPrice then
+						ahPrice = SkillMint.Prices.GetAuctionUnitPrice(row.itemID)
+					end
+					visible[#visible + 1] = {
+						kind = "source",
+						recipeID = row.spell or row.name or i,
+						name = row.name,
+						itemID = row.itemID,
+						source = row.source,
+						sourceLabel = SourceLabel(row.source),
+						location = location,
+						skillRequired = row.skillRequired,
+						skillSort = skill,
+						vendorPrice = vendorPrice,
+						ahPrice = ahPrice,
+						lock = #lockParts > 0 and table.concat(lockParts, ", ") or nil,
+						place = row.place,
+						npc = row.npc,
+						faction = row.faction,
+						reputation = row.reputation,
+					}
+				end
 			end
 			SortRows(recipeSortKey, recipeSortAsc)
 		else
@@ -649,6 +841,10 @@ local function RefreshNow()
 			hintText:SetText(progress)
 		elseif activeTab == "prices" then
 			hintText:SetText("History is kept in SkillMintDB and saved on logout or /reload.")
+		elseif activeTab == "plan" then
+			hintText:SetText("Two ways across the next 10 skill. Materials are what you still need to buy.")
+		elseif activeTab == "recipes" then
+			hintText:SetText("Vendor is the list price. AH appears after Scan recipes.")
 		else
 			hintText:SetText("")
 		end
@@ -659,8 +855,10 @@ local function RefreshNow()
 			emptyText:Show()
 			if activeTab == "prices" then
 				emptyText:SetText("No skill-up materials to log.")
+			elseif activeTab == "plan" then
+				emptyText:SetText("No skill-up recipes to plan.")
 			else
-				emptyText:SetText("No unlearned recipes to show.")
+				emptyText:SetText("No recipes in this skill range.")
 			end
 		else
 			emptyText:Hide()
@@ -872,7 +1070,7 @@ local function EnsurePanel()
 
 	titleText = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 	titleText:SetPoint("TOPLEFT", 18, -16)
-	titleText:SetPoint("RIGHT", panel, "RIGHT", -210, 0)
+	titleText:SetPoint("RIGHT", panel, "RIGHT", -310, 0)
 	titleText:SetJustifyH("LEFT")
 	titleText:SetWordWrap(false)
 	titleText:SetText("SkillMint")
@@ -884,12 +1082,12 @@ local function EnsurePanel()
 		panel:Hide()
 	end)
 
-	local tabNames = { "crafts", "recipes", "prices" }
-	local tabLabels = { crafts = "Crafts", recipes = "Recipes", prices = "Prices" }
+	local tabNames = { "crafts", "plan", "recipes", "prices" }
+	local tabLabels = { crafts = "Crafts", plan = "Plan", recipes = "Recipes", prices = "Prices" }
 	for index, tabName in ipairs(tabNames) do
 		local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-		button:SetSize(72, 20)
-		button:SetPoint("TOPRIGHT", -56 - ((3 - index) * 76), -34)
+		button:SetSize(68, 20)
+		button:SetPoint("TOPRIGHT", -48 - ((4 - index) * 72), -34)
 		button:SetText(tabLabels[tabName])
 		button.tabName = tabName
 		button:SetScript("OnClick", function()
@@ -909,16 +1107,24 @@ local function EnsurePanel()
 			SkillMint.Print("Open the auction house, then scan.")
 			return
 		end
-		local ids = SkillMint.Recipes and SkillMint.Recipes.GetSkillUpItemIDs and SkillMint.Recipes.GetSkillUpItemIDs() or {}
-		local catalog = SkillMint.Recipes and SkillMint.Recipes.GetSourceCatalog and SkillMint.Recipes.GetSourceCatalog() or {}
-		for i = 1, #catalog do
-			if catalog[i].itemID then
-				ids[#ids + 1] = catalog[i].itemID
+		local ids = {}
+		if activeTab == "recipes" then
+			local catalog = SkillMint.Recipes and SkillMint.Recipes.GetSourceCatalog and SkillMint.Recipes.GetSourceCatalog() or {}
+			for i = 1, #catalog do
+				if catalog[i].itemID then
+					ids[#ids + 1] = catalog[i].itemID
+				end
 			end
+		else
+			ids = SkillMint.Recipes and SkillMint.Recipes.GetSkillUpItemIDs and SkillMint.Recipes.GetSkillUpItemIDs() or {}
 		end
 		local ok, reason = SkillMint.Prices.StartScan(ids)
 		if not ok and reason == "empty" then
-			SkillMint.Print("No skill-up materials to scan.")
+			if activeTab == "recipes" then
+				SkillMint.Print("No recipe items matched for a scan yet.")
+			else
+				SkillMint.Print("No skill-up materials to scan.")
+			end
 		elseif not ok and reason == "closed" then
 			SkillMint.Print("Open the auction house, then scan.")
 		end
@@ -957,6 +1163,59 @@ local function EnsurePanel()
 		RequestRefresh()
 	end)
 	searchGo:Hide()
+
+	recipeSkillCheck = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+	recipeSkillCheck:SetSize(24, 24)
+	recipeSkillCheck:SetPoint("TOPLEFT", 8, -56)
+	recipeSkillCheck:SetChecked(true)
+	recipeSkillCheck:SetScript("OnClick", function(self)
+		recipeMySkill = self:GetChecked() and true or false
+		offset = 0
+		RequestRefresh()
+	end)
+	recipeSkillLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	recipeSkillLabel:SetPoint("LEFT", recipeSkillCheck, "RIGHT", 0, 0)
+	recipeSkillLabel:SetText("My skill")
+	recipeFromBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+	recipeFromBox:SetSize(40, 18)
+	recipeFromBox:SetPoint("LEFT", recipeSkillLabel, "RIGHT", 52, 0)
+	recipeFromBox:SetAutoFocus(false)
+	recipeFromBox:SetNumeric(true)
+	recipeFromBox:SetMaxLetters(3)
+	recipeFromBox:SetScript("OnEnterPressed", function(self)
+		self:ClearFocus()
+	end)
+	recipeFromBox:SetScript("OnTextChanged", function()
+		offset = 0
+		RequestRefresh()
+	end)
+	local fromLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	fromLabel:SetPoint("RIGHT", recipeFromBox, "LEFT", -8, 0)
+	fromLabel:SetText("From")
+	panel.recipeFromLabel = fromLabel
+	fromLabel:Hide()
+	recipeToBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+	recipeToBox:SetSize(40, 18)
+	recipeToBox:SetPoint("LEFT", recipeFromBox, "RIGHT", 40, 0)
+	recipeToBox:SetAutoFocus(false)
+	recipeToBox:SetNumeric(true)
+	recipeToBox:SetMaxLetters(3)
+	recipeToBox:SetScript("OnEnterPressed", function(self)
+		self:ClearFocus()
+	end)
+	recipeToBox:SetScript("OnTextChanged", function()
+		offset = 0
+		RequestRefresh()
+	end)
+	local toLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	toLabel:SetPoint("RIGHT", recipeToBox, "LEFT", -6, 0)
+	toLabel:SetText("To")
+	panel.recipeToLabel = toLabel
+	toLabel:Hide()
+	recipeSkillCheck:Hide()
+	recipeSkillLabel:Hide()
+	recipeFromBox:Hide()
+	recipeToBox:Hide()
 
 	showGrey = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 	showGrey:SetSize(24, 24)
@@ -1036,9 +1295,35 @@ local function EnsurePanel()
 	end
 
 	panel.altLabels = {}
-	for i = 1, 5 do
-		local label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	for i = 1, 6 do
+		local label = CreateFrame("Button", nil, header)
 		label:SetHeight(18)
+		label:SetNormalFontObject(GameFontNormalSmall)
+		label:SetHighlightFontObject(GameFontHighlightSmall)
+		label:SetScript("OnClick", function(self)
+			if not self.sortKey or self.sortKey == "lock" or self.sortKey == "sourceLabel" then
+				return
+			end
+			if activeTab == "recipes" then
+				if recipeSortKey == self.sortKey then
+					recipeSortAsc = not recipeSortAsc
+				else
+					recipeSortKey = self.sortKey
+					recipeSortAsc = self.sortKey == "name" or self.sortKey == "skillSort"
+				end
+			elseif activeTab == "prices" then
+				if priceSortKey == self.sortKey then
+					priceSortAsc = not priceSortAsc
+				else
+					priceSortKey = self.sortKey
+					priceSortAsc = self.sortKey == "name"
+				end
+			else
+				return
+			end
+			offset = 0
+			RequestRefresh()
+		end)
 		label:Hide()
 		panel.altLabels[i] = label
 	end
