@@ -1,0 +1,30 @@
+## Interface: 16001
+## Title: SkillMint
+## Notes: Profession trading planner for crafts, auction prices, and Merchant's Favor
+## Author: SkillMint
+## Version: 1.1.1
+## SavedVariables: SkillMintDB
+## OptionalDeps: Auctionator
+## AllowLoadGameType: forever
+
+Core.lua
+Util.lua
+Ranks.lua
+TrainerData.lua
+Prices.lua
+Recipes.lua
+RecipeSources.lua
+Commerce.lua
+Profit.lua
+Plan.lua
+Changelog.lua
+PanelCommon.lua
+Panel.lua
+PanelCrafts.lua
+PanelPlan.lua
+PanelRecipes.lua
+PanelCrates.lua
+PanelMerchant.lua
+PanelPrices.lua
+PanelInfo.lua
+CrateTooltip.lua
