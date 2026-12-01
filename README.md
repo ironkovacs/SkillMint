@@ -4,6 +4,10 @@
 
 **SkillMint** helps you streamline profession leveling, track Auction House (AH) material prices, and optimize **Merchant's Favor** efficiency on **WoW: Forever**.
 
+## Support
+
+If you find my addon useful, [buy me a coffee on Ko-fi](https://ko-fi.com/ironkovacs)!
+
 ## Features
 
 * **Crafts:** Lists all of your craftable items along with current Auction House material costs.
